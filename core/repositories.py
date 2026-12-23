@@ -18,7 +18,13 @@ from typing import Any, Generic, Iterable, TypeVar
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.models import ActivitySession, User, VoiceSession, VoiceStateSession
+from core.models import (
+    ActivitySession,
+    GameClassification,
+    User,
+    VoiceSession,
+    VoiceStateSession,
+)
 
 
 # Games Discord sometimes reports under multiple, unrelated-looking names (e.g. a
@@ -517,3 +523,30 @@ class ActivitySessionRepository(_SessionRepository[ActivitySession]):
             until=until,
         )
         return _aggregate_by_normalized_name(list(totals.items()))
+
+
+class GameClassificationRepository:
+    """The classifier's stored decisions (see `GameClassification`)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def decided_keys(self) -> set[str]:
+        """Keys of every game the classifier already ruled on, uncertain ones included."""
+        result = await self.session.execute(select(GameClassification.game_key))
+        return set(result.scalars().all())
+
+    async def automatic_genres(self) -> dict[str, str | None]:
+        """Game key -> genre (None = ignored). Uncertain games are left out."""
+        result = await self.session.execute(
+            select(
+                GameClassification.game_key, GameClassification.status, GameClassification.genre
+            ).where(GameClassification.status.in_(("classified", "ignored")))
+        )
+        return {key: genre if status == "classified" else None for key, status, genre in result}
+
+    async def save(self, game_key: str, status: str, genre: str | None, model: str) -> None:
+        # merge, not add: a manual run overlapping the daily one must not fail on the PK.
+        await self.session.merge(
+            GameClassification(game_key=game_key, status=status, genre=genre, model=model)
+        )

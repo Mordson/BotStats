@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from core.game_genres import GAME_GENRES, IGNORED_GAMES
+from core.game_genres import GAME_GENRES, GENRES, IGNORED_GAMES
 from core.repositories import _normalize_activity_name
 from tests.factories import activity_session, create_user
 
@@ -72,9 +72,7 @@ def test_mapping_keys_are_normalized_lowercase_names():
 
 def test_mapping_uses_only_the_agreed_genres():
     # Catches typos - a misspelled genre would silently become a separate Donut slice.
-    assert set(GAME_GENRES.values()) == {
-        "MMO", "FPS", "Survival", "Symulatory", "RPG", "MOBA", "Strategie"
-    }
+    assert set(GAME_GENRES.values()) == set(GENRES)
 
 
 def test_no_game_is_both_mapped_and_ignored():

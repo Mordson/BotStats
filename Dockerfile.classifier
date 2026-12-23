@@ -1,0 +1,22 @@
+FROM python:3.12-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home app
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Pinned, because classifier/claude.py relies on this CLI's flags and output format.
+ARG CLAUDE_CODE_VERSION=2.1.353
+USER app
+ENV PATH="/home/app/.local/bin:${PATH}"
+RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION" \
+    && claude --version
+
+COPY . .
+
+CMD ["python", "-m", "classifier.main"]

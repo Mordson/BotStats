@@ -1,7 +1,9 @@
 """
 Game → genre mapping and per-genre aggregation.
 
-Discord presence doesn't report a game's genre, so it's assigned here by hand.
+Discord presence doesn't report a game's genre, so it's assigned here by hand or,
+for games missing here, by the classifier service (stored in game_classifications
+and passed in as `automatic`). Entries in this file always win.
 Each game belongs to exactly one genre, so genre totals always add up to the
 total playtime of every classified game.
 
@@ -9,15 +11,18 @@ Keys are lowercased, already-normalized activity names (see
 `core.repositories._normalize_activity_name`) - i.e. exactly what
 `ActivitySessionRepository.top_games` returns, lowercased.
 
-Adding a new game: check `GET /stats/unclassified-games`, then add each listed
-name either to `GAME_GENRES` or to `IGNORED_GAMES`.
+Correcting the classifier or covering a game it was unsure about (see
+`GET /stats/unclassified-games`): add the name to `GAME_GENRES` or `IGNORED_GAMES`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 UNCLASSIFIED = "Bez kategorii"
+
+GENRES = ("MMO", "FPS", "Survival", "Symulatory", "RPG", "MOBA", "Strategie")
 
 GAME_GENRES: dict[str, str] = {
     # MMO
@@ -98,15 +103,22 @@ class GenreTotal:
 TOP_GAMES_PER_GENRE = 3
 
 
-def genre_of(name: str) -> str | None:
-    """The game's genre, `UNCLASSIFIED` if it isn't mapped, or None if it's ignored."""
+def genre_of(name: str, automatic: Mapping[str, str | None]) -> str | None:
+    """The game's genre, `UNCLASSIFIED` if it isn't mapped, or None if it's ignored.
+
+    `automatic` holds the classifier's decisions (key -> genre, None = ignored).
+    """
     key = name.lower()
     if key in IGNORED_GAMES:
         return None
-    return GAME_GENRES.get(key, UNCLASSIFIED)
+    if key in GAME_GENRES:
+        return GAME_GENRES[key]
+    return automatic.get(key, UNCLASSIFIED)
 
 
-def aggregate_by_genre(game_totals: list[tuple[str, int]]) -> list[GenreTotal]:
+def aggregate_by_genre(
+    game_totals: list[tuple[str, int]], automatic: Mapping[str, str | None]
+) -> list[GenreTotal]:
     """
     Groups per-game totals (name, seconds) into genres, sorted by time descending.
 
@@ -115,7 +127,7 @@ def aggregate_by_genre(game_totals: list[tuple[str, int]]) -> list[GenreTotal]:
     """
     genres: dict[str, GenreTotal] = {}
     for name, seconds in sorted(game_totals, key=lambda row: row[1], reverse=True):
-        genre = genre_of(name)
+        genre = genre_of(name, automatic)
         if genre is None:
             continue
         bucket = genres.setdefault(genre, GenreTotal(genre))
@@ -125,7 +137,13 @@ def aggregate_by_genre(game_totals: list[tuple[str, int]]) -> list[GenreTotal]:
     return sorted(genres.values(), key=lambda g: g.total_seconds, reverse=True)
 
 
-def unclassified_games(game_totals: list[tuple[str, int]]) -> list[tuple[str, int]]:
+def unclassified_games(
+    game_totals: list[tuple[str, int]], automatic: Mapping[str, str | None]
+) -> list[tuple[str, int]]:
     """Games (name, seconds) that are neither mapped to a genre nor ignored, by time descending."""
-    unmapped = [(name, seconds) for name, seconds in game_totals if genre_of(name) == UNCLASSIFIED]
+    unmapped = [
+        (name, seconds)
+        for name, seconds in game_totals
+        if genre_of(name, automatic) == UNCLASSIFIED
+    ]
     return sorted(unmapped, key=lambda row: row[1], reverse=True)

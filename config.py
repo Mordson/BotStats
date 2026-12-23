@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     # Empty = no filtering (everyone is shown).
     visible_role_ids: str = ""
 
+    # Claude Code token for the classifier service (`claude setup-token`).
+    # Empty = the classifier stays idle.
+    claude_code_oauth_token: str = ""
+    # Model alias or full name used by the classifier
+    classifier_model: str = "sonnet"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

@@ -15,8 +15,8 @@ discord-activity-bot/
 ├── config.py              # shared configuration (Pydantic Settings)
 ├── core/                  # shared layer -models, repositories, services
 │   ├── database.py        # SQLAlchemy async engine (PostgreSQL)
-│   ├── game_genres.py     # hand-maintained game → genre mapping, per-genre aggregation
-│   ├── models.py          # ORM models: User, VoiceSession, ActivitySession
+│   ├── game_genres.py     # genre list, hand-maintained game → genre mapping, per-genre aggregation
+│   ├── models.py          # ORM models: User, VoiceSession, ActivitySession, GameClassification...
 │   ├── repositories.py    # Repository pattern -all database queries
 │   └── services.py        # Service layer -tracking business logic
 ├── bot/                   # Discord bot (discord.py)
@@ -26,6 +26,9 @@ discord-activity-bot/
 │       ├── voice_tracker.py    # on_voice_state_update → voice time
 │       ├── presence_tracker.py # on_presence_update → games/activities
 │       └── member_tracker.py   # on_member_update → re-syncs role_ids on role changes
+├── classifier/            # daily job assigning genres to new games
+│   ├── main.py            # entry point, what to classify and how it's stored
+│   └── claude.py          # the Claude Code CLI call and answer validation
 ├── api/                   # REST API for the dashboard (FastAPI)
 │   ├── main.py
 │   ├── schemas.py          # DTOs (Pydantic) -API contract
@@ -82,14 +85,35 @@ don't cover goes into `_ACTIVITY_NAME_ALIASES`.
 
 ### Game genres
 
-Discord doesn't report a game's genre, so `core/game_genres.py` maps each game by hand (keyed by the
-lowercased, normalized activity name) to exactly one genre: MMO, FPS, Survival, Symulatory, RPG,
-MOBA or Strategie. `IGNORED_GAMES` lists activities left out of genre stats entirely (Roblox, non-game
-apps like CurseForge, casual games); they still appear in the per-game stats. Any other game is counted
-under "Bez kategorii".
+Discord doesn't report a game's genre, so each game is assigned exactly one of: MMO, FPS, Survival,
+Symulatory, RPG, MOBA or Strategie. The first match wins:
 
-When a new game shows up, check `GET /stats/unclassified-games`, add each listed name to either
-`GAME_GENRES` or `IGNORED_GAMES`, then rebuild the API image.
+1. `core/game_genres.py` - the hand-maintained mapping (keyed by the lowercased, normalized activity
+   name). `IGNORED_GAMES` lists activities left out of genre stats entirely (Roblox, non-game apps
+   like CurseForge, casual games); they still appear in the per-game stats.
+2. `game_classifications` - decisions stored by the `classifier` service.
+3. Otherwise the game is counted under "Bez kategorii".
+
+The `classifier` service runs when it starts and then every 24 h. It collects every game in the
+database, however old, that neither the mapping nor an earlier run covers, and asks Claude about them
+through the Claude Code CLI. Only game names, the genre list and the existing mapping are sent; the CLI
+runs with all tools disabled. Confident answers apply immediately. Uncertain ones stay under "Bez
+kategorii" and aren't asked about again. When a run fails (usage limit, expired token), the remaining
+games are retried on the next one.
+
+To turn it on, generate a token with `claude setup-token` (needs a paid Claude plan, valid for a year)
+and set `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Without a token the service stays idle. Claude Code
+officially requires 4 GB of RAM (a run was measured at about 220 MB); the service is set to be killed
+first if the server runs out of memory.
+
+```bash
+docker compose run --rm classifier python -m classifier.main --once   # classify now
+docker compose logs classifier                                        # every decision is logged
+```
+
+To correct a decision, or cover a game listed by `GET /stats/unclassified-games`, add the name to
+`GAME_GENRES` or `IGNORED_GAMES`, then rebuild the API and classifier images. When renaming a genre,
+update the `genre` values already stored in `game_classifications` too.
 
 ### Design patterns
 
@@ -107,6 +131,7 @@ When a new game shows up, check `GET /stats/unclassified-games`, add each listed
 - **users** -`id` (Discord snowflake), `username`, `display_name`, `first_seen`, `role_ids` (current guild role snowflakes, refreshed on every tracked event)
 - **voice_sessions** -voice channel session: `user_id`, `channel_id`, `channel_name`, `start_time`, `end_time`, `duration_seconds`
 - **activity_sessions** -activity session (game/streaming/Spotify): `user_id`, `activity_name`, `activity_type`, `start_time`, `end_time`, `duration_seconds`
+- **game_classifications** -the classifier's decisions: `game_key`, `status` (`classified` / `ignored` / `uncertain`), `genre`, `model`, `created_at`
 
 Duration (`duration_seconds`) is calculated at the moment of **session close** (when the user leaves a channel or changes activity). This allows the dashboard to simply sum `duration_seconds` without any live calculations.
 
@@ -155,7 +180,7 @@ docker compose up -d
 docker compose logs -f <service>
 ```
 
-This starts PostgreSQL, the bot, the API (port `8000`, Swagger docs at `http://localhost:8000/docs`),
+This starts PostgreSQL, the bot, the genre classifier, the API (port `8000`, Swagger docs at `http://localhost:8000/docs`),
 and the dashboard (port `8080`).
 
 There is no hot reload: after changing code, rebuild the affected service(s) and run
@@ -167,7 +192,7 @@ Changes that don't touch the bot (`bot/`, or `core/` code the bot uses) can be d
 restarting it:
 
 ```bash
-docker compose up -d --build --no-deps api dashboard
+docker compose up -d --build --no-deps api dashboard classifier
 ```
 
 Restarting the bot loses voice time: `on_ready` closes all open sessions and re-opens only activity
@@ -190,7 +215,7 @@ server.
 - `GET /stats/voice-channels` - voice channel leaderboard by total time across all users
 - `GET /stats/top-games` - game leaderboard by total playtime (plus a `limit` query param)
 - `GET /stats/top-genres` - genre leaderboard by total playtime, each with its top 3 games
-- `GET /stats/unclassified-games` - games not yet mapped to a genre (nor ignored), by playtime
+- `GET /stats/unclassified-games` - games without a confident genre (nor ignored), by playtime
 - `GET /stats/engagement` - per-user share of voice time spent unmuted / undeafened
 
 All `/stats/*` endpoints and `/users/{user_id}/games` take optional `since` and `until` query params

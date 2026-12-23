@@ -7,9 +7,8 @@ and passed in as `automatic`). Entries in this file always win.
 Each game belongs to exactly one genre, so genre totals always add up to the
 total playtime of every classified game.
 
-Keys are what `game_key` returns for already-normalized activity names (see
-`core.repositories._normalize_activity_name`) - i.e. exactly what
-`ActivitySessionRepository.top_games` returns, lowercased.
+Keys are what `game_key` returns for already-normalized activity names, i.e. the ones
+`ActivitySessionRepository.top_games` returns.
 
 Correcting the classifier or covering a game it was unsure about (see
 `GET /stats/unclassified-games`): add the name to `GAME_GENRES` or `IGNORED_GAMES`.

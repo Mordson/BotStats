@@ -61,7 +61,7 @@ class ClaudeError(Exception):
 
 
 class UnusableAnswerError(ClaudeError):
-    """Claude answered, but not with verdicts (e.g. it refused), so the names may be the cause."""
+    """The CLI ran but returned no verdicts (e.g. Claude refused), so the names may be the cause."""
 
 
 @dataclass(frozen=True)
@@ -70,41 +70,31 @@ class Verdict:
     confident: bool
 
 
-def _error_details(output: str) -> str:
-    """The human-readable part of the CLI's output: its `result` field, if there is one."""
+def _json_object(output: str) -> dict | None:
     try:
-        details = json.loads(output)["result"]
-    except (ValueError, KeyError, TypeError):
-        details = output
-    return str(details).strip()[:300]
-
-
-def _is_error_result(output: str) -> bool:
-    """Whether the CLI got as far as reporting the failure itself, rather than crashing."""
-    try:
-        answer = json.loads(output)
+        value = json.loads(output)
     except ValueError:
-        return False
-    return isinstance(answer, dict) and bool(answer.get("is_error"))
+        return None
+    return value if isinstance(value, dict) else None
 
 
-def parse_answer(stdout: str, names: list[str]) -> dict[str, Verdict]:
-    """Maps the CLI's JSON output back to `names`, dropping entries that aren't valid."""
-    try:
-        answer = json.loads(stdout)
-    except ValueError as error:
-        raise UnusableAnswerError(f"output is not JSON: {stdout[:300]!r}") from error
-    if not isinstance(answer, dict):
-        raise UnusableAnswerError(f"output is not a JSON object: {stdout[:300]!r}")
+def _is_general_failure(answer: dict) -> bool:
+    """Whether the API failed (usage limit, expired token, no network), whatever the names were."""
+    return (
+        answer.get("api_error_status") is not None
+        or answer.get("api_error") == "connection_failed"
+    )
+
+
+def parse_answer(answer: dict, names: list[str]) -> dict[str, Verdict]:
+    """Maps the CLI's result back to `names`, dropping entries that aren't valid."""
     if answer.get("is_error"):
-        # An HTTP status means the API failed (usage limit, expired token, overload), whatever
-        # the names were.
-        error_type = UnusableAnswerError if answer.get("api_error_status") is None else ClaudeError
-        raise error_type(f"Claude reported an error: {_error_details(stdout)}")
+        error_type = ClaudeError if _is_general_failure(answer) else UnusableAnswerError
+        raise error_type(f"Claude reported an error: {str(answer.get('result')).strip()[:300]}")
     output = answer.get("structured_output")
     results = output.get("results") if isinstance(output, dict) else None
     if not isinstance(results, list):
-        raise UnusableAnswerError(f"no structured output: {stdout[:300]!r}")
+        raise UnusableAnswerError(f"no structured output: {str(answer)[:300]}")
 
     verdicts: dict[str, Verdict] = {}
     for item in results:
@@ -162,7 +152,11 @@ async def ask_claude(names: list[str], model: str, token: str) -> dict[str, Verd
             await process.wait()
             raise ClaudeError(f"no answer within {TIMEOUT_SECONDS} s") from error
     output = stdout.decode(errors="replace")
-    if process.returncode != 0 and not _is_error_result(output):
-        details = _error_details(output or stderr.decode(errors="replace"))
+    answer = _json_object(output)
+    # A failure the CLI reports itself also ends with a non-zero code; anything else is a crash.
+    if process.returncode != 0 and not (answer and answer.get("is_error")):
+        details = (output or stderr.decode(errors="replace")).strip()[:300]
         raise ClaudeError(f"claude exited with code {process.returncode}: {details}")
-    return parse_answer(output, names)
+    if answer is None:
+        raise UnusableAnswerError(f"output is not a JSON object: {output[:300]!r}")
+    return parse_answer(answer, names)

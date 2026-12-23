@@ -1,6 +1,7 @@
 """
 Entry point of the classifier service: once a day, assigns genres to games that
-neither core/game_genres.py nor an earlier run covers.
+neither core/game_genres.py nor an earlier run covers. A failed run is retried hourly
+a few times.
 
 `python -m classifier.main --once` does a single run and exits. `--retry-uncertain` does the
 same, but also asks again about the games earlier runs were unsure about.
@@ -32,8 +33,8 @@ RETRY_INTERVAL_SECONDS = 60 * 60
 MAX_RETRIES = 3
 # Only the first run, over the whole history, should ever need more than one batch.
 BATCH_SIZE = 100
-# This many games failing on their own in a row means the problem isn't the names.
-MAX_FAILED_IN_A_ROW = 3
+# Asked about when a game fails on its own, to tell a bad name from Claude not working at all.
+CONTROL_GAME = "Minecraft"
 
 Ask = Callable[[list[str]], Awaitable[dict[str, Verdict]]]
 
@@ -44,7 +45,9 @@ async def pending_games(session: AsyncSession, retry_uncertain: bool = False) ->
     With `retry_uncertain`, also the ones it was unsure about.
     """
     totals = await ActivitySessionRepository(session).top_games(limit=None)
-    decided = await GameClassificationRepository(session).decided_keys(retry_uncertain)
+    decided = await GameClassificationRepository(session).decided_keys(
+        certain_only=retry_uncertain
+    )
     return [name for name, _ in unclassified_games(totals, {}) if game_key(name) not in decided]
 
 
@@ -64,8 +67,8 @@ async def classify_pending(
     """Classifies all pending games, committing after each batch.
 
     A batch without a usable answer is halved until the game causing it is on its own. That game
-    is stored as uncertain, but only if Claude answered another request in this run - otherwise
-    the fault may lie elsewhere, and `ClaudeError` is raised instead.
+    is stored as uncertain if Claude still answers about `CONTROL_GAME`; if it doesn't, the names
+    aren't the problem and `ClaudeError` is raised.
     """
     pending = await pending_games(session, retry_uncertain)
     # Ends the read transaction, so none stays open while waiting for Claude.
@@ -73,15 +76,6 @@ async def classify_pending(
     logger.info("%d game(s) to classify", len(pending))
 
     repo = GameClassificationRepository(session)
-    answered = False
-    failed: list[str] = []  # games that failed on their own since the last usable answer
-
-    async def save_failed() -> None:
-        for name in failed:
-            await repo.save(name, ClassificationStatus.UNCERTAIN, None, model)
-            logger.warning("%r: uncertain (no usable answer even when asked alone)", name)
-        failed.clear()
-
     batches = deque(
         pending[start : start + BATCH_SIZE] for start in range(0, len(pending), BATCH_SIZE)
     )
@@ -95,13 +89,11 @@ async def classify_pending(
                 middle = len(batch) // 2
                 batches.extendleft((batch[middle:], batch[:middle]))
                 continue
-            logger.warning("%r: %s", batch[0], error)
-            failed.append(batch[0])
-            if len(failed) == MAX_FAILED_IN_A_ROW:
-                raise ClaudeError(f"{len(failed)} games in a row got no usable answer") from error
+            await ask([CONTROL_GAME])
+            await repo.save(batch[0], ClassificationStatus.UNCERTAIN, None, model)
+            await session.commit()
+            logger.warning("%r: uncertain (no usable answer: %s)", batch[0], error)
             continue
-        answered = True
-        await save_failed()
         for name in batch:
             verdict = verdicts.get(name)
             if verdict is None:
@@ -111,11 +103,6 @@ async def classify_pending(
             await repo.save(name, status, genre, model)
             logger.info("%r: %s (%s)", name, status, verdict.category)
         await session.commit()
-
-    if failed and not answered:
-        raise ClaudeError("no request got a usable answer")
-    await save_failed()
-    await session.commit()
 
 
 async def run_once(retry_uncertain: bool = False) -> bool:

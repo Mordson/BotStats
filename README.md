@@ -104,8 +104,9 @@ runs with all tools disabled. Games Claude recognises get the closest genre imme
 doesn't stay under "Bez kategorii" and are asked about again only with `--retry-uncertain`, e.g. after
 adding a genre. When a run fails (usage limit, expired token), the remaining games are retried every
 hour, up to 3 times, and then on the next daily run. If Claude gives no usable answer for a batch
-(e.g. it refuses because of one name), the batch is halved until the game causing it is found; that
-game is stored as uncertain and the others are classified as usual.
+(e.g. it refuses because of one name), the batch is halved until the game causing it is found. If
+Claude still answers a control question about a well-known game, that game is stored as uncertain and
+the others are classified as usual; otherwise the run counts as failed.
 
 To turn it on, generate a token with `claude setup-token` (needs a paid Claude plan, valid for a year)
 and set `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Without a token the service stays idle. Claude Code

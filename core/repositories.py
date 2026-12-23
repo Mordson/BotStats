@@ -536,10 +536,10 @@ class GameClassificationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def decided_keys(self, retry_uncertain: bool = False) -> set[str]:
-        """Keys of the games not to ask about: all decided ones, or only the certain ones."""
+    async def decided_keys(self, certain_only: bool = False) -> set[str]:
+        """Keys of the games the classifier already ruled on, optionally without uncertain ones."""
         query = select(GameClassification.game_key)
-        if retry_uncertain:
+        if certain_only:
             query = query.where(GameClassification.status != ClassificationStatus.UNCERTAIN)
         result = await self.session.execute(query)
         return set(result.scalars().all())
@@ -549,7 +549,11 @@ class GameClassificationRepository:
         result = await self.session.execute(
             select(
                 GameClassification.game_key, GameClassification.status, GameClassification.genre
-            ).where(GameClassification.status != ClassificationStatus.UNCERTAIN)
+            ).where(
+                GameClassification.status.in_(
+                    (ClassificationStatus.CLASSIFIED, ClassificationStatus.IGNORED)
+                )
+            )
         )
         return {
             key: None if status == ClassificationStatus.IGNORED else genre

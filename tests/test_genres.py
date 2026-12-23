@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from core.game_genres import GAME_GENRES, GENRES, IGNORED_GAMES
+from core.game_genres import GAME_GENRES, GENRES, IGNORED_GAMES, game_key
 from core.repositories import _normalize_activity_name
 from tests.factories import activity_session, create_user
 
@@ -67,7 +67,7 @@ async def test_unclassified_games_lists_only_unmapped_games_by_time(api_client, 
 def test_mapping_keys_are_normalized_lowercase_names():
     # A key that isn't what _normalize_activity_name produces (lowercased) would never match.
     for key in [*GAME_GENRES, *IGNORED_GAMES]:
-        assert key == _normalize_activity_name(key).lower(), key
+        assert key == game_key(_normalize_activity_name(key)), key
 
 
 def test_mapping_uses_only_the_agreed_genres():

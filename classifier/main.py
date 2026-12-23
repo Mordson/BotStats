@@ -16,10 +16,11 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from classifier.claude import IGNORE, ClaudeError, UnusableAnswerError, Verdict, ask_claude
+from classifier.claude import IGNORED, ClaudeError, UnusableAnswerError, Verdict, ask_claude
 from config import settings
 from core.database import async_session, init_db
-from core.game_genres import unclassified_games
+from core.game_genres import game_key, unclassified_games
+from core.models import ClassificationStatus
 from core.repositories import ActivitySessionRepository, GameClassificationRepository
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -43,16 +44,24 @@ async def pending_games(session: AsyncSession, retry_uncertain: bool = False) ->
     With `retry_uncertain`, also the ones it was unsure about.
     """
     totals = await ActivitySessionRepository(session).top_games(limit=None)
-    decided = await GameClassificationRepository(session).decided_keys(
-        include_uncertain=not retry_uncertain
-    )
-    return [name for name, _ in unclassified_games(totals, {}) if name.lower() not in decided]
+    decided = await GameClassificationRepository(session).decided_keys(retry_uncertain)
+    return [name for name, _ in unclassified_games(totals, {}) if game_key(name) not in decided]
+
+
+def _decision(verdict: Verdict) -> tuple[ClassificationStatus, str | None]:
+    """The status and genre to store for Claude's verdict."""
+    genre = None if verdict.category == IGNORED else verdict.category
+    if not verdict.confident:
+        return ClassificationStatus.UNCERTAIN, genre
+    if genre is None:
+        return ClassificationStatus.IGNORED, None
+    return ClassificationStatus.CLASSIFIED, genre
 
 
 async def classify_pending(
     session: AsyncSession, ask: Ask, model: str, retry_uncertain: bool = False
-) -> int:
-    """Classifies all pending games, committing after each batch. Returns how many were decided.
+) -> None:
+    """Classifies all pending games, committing after each batch.
 
     A batch without a usable answer is halved until the game causing it is on its own. That game
     is stored as uncertain, but only if Claude answered another request in this run - otherwise
@@ -64,16 +73,13 @@ async def classify_pending(
     logger.info("%d game(s) to classify", len(pending))
 
     repo = GameClassificationRepository(session)
-    decided = 0
     answered = False
     failed: list[str] = []  # games that failed on their own since the last usable answer
 
     async def save_failed() -> None:
-        nonlocal decided
         for name in failed:
-            await repo.save(name.lower(), "uncertain", None, model)
+            await repo.save(name, ClassificationStatus.UNCERTAIN, None, model)
             logger.warning("%r: uncertain (no usable answer even when asked alone)", name)
-        decided += len(failed)
         failed.clear()
 
     batches = deque(
@@ -101,23 +107,15 @@ async def classify_pending(
             if verdict is None:
                 logger.warning("%r: no valid answer, will retry on the next run", name)
                 continue
-            genre = None if verdict.category == IGNORE else verdict.category
-            if not verdict.confident:
-                status = "uncertain"
-            elif genre is None:
-                status = "ignored"
-            else:
-                status = "classified"
-            await repo.save(name.lower(), status, genre, model)
+            status, genre = _decision(verdict)
+            await repo.save(name, status, genre, model)
             logger.info("%r: %s (%s)", name, status, verdict.category)
-            decided += 1
         await session.commit()
 
     if failed and not answered:
         raise ClaudeError("no request got a usable answer")
     await save_failed()
     await session.commit()
-    return decided
 
 
 async def run_once(retry_uncertain: bool = False) -> bool:

@@ -8,7 +8,8 @@ along with a REST API exposing that data to a dashboard.
 
 ## Architecture
 
-The project is split into three independent layers that share a single database:
+The backend is split into three independent services - `bot`, `classifier` and `api` - built on a
+shared `core` layer and a single database. The dashboard talks only to the API:
 
 ```
 discord-activity-bot/
@@ -91,7 +92,8 @@ The list lives in `GENRES`. The first match wins:
 
 1. `core/game_genres.py` - the hand-maintained mapping (keyed by the lowercased, normalized activity
    name). `IGNORED_GAMES` lists activities left out of genre stats entirely (Roblox, non-game apps
-   like CurseForge, casual games); they still appear in the per-game stats.
+   like CurseForge, casual games) and games nobody has identified yet; they still appear in the
+   per-game stats.
 2. `game_classifications` - decisions stored by the `classifier` service.
 3. Otherwise the game is counted under "Bez kategorii".
 
@@ -124,9 +126,9 @@ update the `genre` values already stored in `game_classifications` too.
 
 | Pattern | Where | Why |
 |---|---|---|
-| **Layered architecture** | `core` / `bot` / `api` | Separates tracking, business logic, data access, and API. Bot and API can be deployed and scaled independently. |
+| **Layered architecture** | `core` / `bot` / `classifier` / `api` | Separates tracking, genre classification, data access, and API. Bot, classifier and API can be deployed and scaled independently. |
 | **Repository pattern** | `core/repositories.py` | All SQL query logic in one place. Services and API have no knowledge of how data is stored. |
-| **Service layer** | `core/services.py` | `TrackingService` contains the logic for "what happens when a user joins a channel / starts playing" -independent of discord.py and FastAPI. |
+| **Service layer** | `core/services.py` | `TrackingService` contains the logic for "what happens when a user joins a channel / starts playing" -independent of discord.py and FastAPI. The classifier's own logic lives in `classifier/main.py`, the only place that uses it. |
 | **Cog / Extension pattern** | `bot/cogs/*` | Each tracking type (voice, presence, member/role) as a separate, interchangeable bot module. |
 | **DTO / Schema validation** | `api/schemas.py` | API returns its own contract (Pydantic), decoupled from ORM models. |
 | **Dependency Injection** | `api/deps.py` + `Depends()` | DB session injected into FastAPI endpoints. |

@@ -6,7 +6,7 @@ import pytest
 from classifier import claude
 from classifier import main as classifier_main
 from classifier.claude import (
-    IGNORE,
+    IGNORED,
     ClaudeError,
     UnusableAnswerError,
     Verdict,
@@ -14,6 +14,7 @@ from classifier.claude import (
     parse_answer,
 )
 from classifier.main import classify_pending, pending_games
+from core.models import ClassificationStatus
 from core.repositories import GameClassificationRepository
 from tests.factories import activity_session, create_user
 
@@ -53,12 +54,12 @@ async def test_decisions_feed_the_genre_stats(api_client, db_session):
     ask, _ = _asker(
         {
             "New Shooter": Verdict("FPS", True),
-            "Some Launcher": Verdict(IGNORE, True),
+            "Some Launcher": Verdict(IGNORED, True),
             "Mystery": Verdict("RPG", False),
         }
     )
 
-    assert await classify_pending(db_session, ask, "sonnet") == 3
+    await classify_pending(db_session, ask, "sonnet")
 
     genres = api_client.get("/stats/top-genres").json()
     assert [(g["genre"], g["total_seconds"]) for g in genres] == [
@@ -74,7 +75,7 @@ async def test_decided_games_are_not_asked_about_again(db_session):
     ask, batches = _asker({"New Shooter": Verdict("FPS", True), "Mystery": Verdict("RPG", False)})
 
     await classify_pending(db_session, ask, "sonnet")
-    assert await classify_pending(db_session, ask, "sonnet") == 0
+    await classify_pending(db_session, ask, "sonnet")
 
     assert batches == [["New Shooter", "Mystery"]]
 
@@ -209,7 +210,9 @@ async def test_failed_runs_are_retried_hourly_a_few_times(monkeypatch, token, re
 
 async def test_manual_mapping_beats_a_stored_decision(api_client, db_session):
     await _play(db_session, "Fortnite")
-    await GameClassificationRepository(db_session).save("fortnite", "classified", "RPG", "sonnet")
+    await GameClassificationRepository(db_session).save(
+        "Fortnite", ClassificationStatus.CLASSIFIED, "RPG", "sonnet"
+    )
     await db_session.commit()
 
     assert [g["genre"] for g in api_client.get("/stats/top-genres").json()] == ["FPS"]
@@ -222,13 +225,13 @@ def test_parse_answer_drops_invalid_entries():
         {"id": 7, "category": "FPS", "confident": True},
         {"id": -1, "category": "FPS", "confident": True},
         {"id": True, "category": "FPS", "confident": True},
-        {"id": 2, "category": IGNORE},
+        {"id": 2, "category": IGNORED},
         "garbage",
     )
 
     assert parse_answer(output, ["a", "b", "c"]) == {
         "a": Verdict("FPS", True),
-        "c": Verdict(IGNORE, False),
+        "c": Verdict(IGNORED, False),
     }
 
 

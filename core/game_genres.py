@@ -7,7 +7,7 @@ and passed in as `automatic`). Entries in this file always win.
 Each game belongs to exactly one genre, so genre totals always add up to the
 total playtime of every classified game.
 
-Keys are lowercased, already-normalized activity names (see
+Keys are what `game_key` returns for already-normalized activity names (see
 `core.repositories._normalize_activity_name`) - i.e. exactly what
 `ActivitySessionRepository.top_games` returns, lowercased.
 
@@ -111,12 +111,17 @@ class GenreTotal:
 TOP_GAMES_PER_GENRE = 3
 
 
+def game_key(name: str) -> str:
+    """The key a normalized activity name is mapped, stored and compared under."""
+    return name.lower()
+
+
 def genre_of(name: str, automatic: Mapping[str, str | None]) -> str | None:
     """The game's genre, `UNCLASSIFIED` if it isn't mapped, or None if it's ignored.
 
     `automatic` holds the classifier's decisions (key -> genre, None = ignored).
     """
-    key = name.lower()
+    key = game_key(name)
     if key in IGNORED_GAMES:
         return None
     if key in GAME_GENRES:

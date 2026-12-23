@@ -142,7 +142,7 @@ class GameClassification(Base):
     status is one of:
     - 'classified' - counted under `genre`,
     - 'ignored'    - left out of genre stats (launchers, non-game apps, ...),
-    - 'uncertain'  - stays under "Bez kategorii" and isn't asked about again;
+    - 'uncertain'  - stays under "Bez kategorii", asked about again only on request;
                      `genre` holds the classifier's best guess, if any.
     """
 

@@ -2,7 +2,8 @@
 Entry point of the classifier service: once a day, assigns genres to games that
 neither core/game_genres.py nor an earlier run covers.
 
-`python -m classifier.main --once` does a single run and exits.
+`python -m classifier.main --once` does a single run and exits. `--retry-uncertain` does the
+same, but also asks again about the games earlier runs were unsure about.
 """
 
 from __future__ import annotations
@@ -30,16 +31,23 @@ BATCH_SIZE = 100
 Ask = Callable[[list[str]], Awaitable[dict[str, Verdict]]]
 
 
-async def pending_games(session: AsyncSession) -> list[str]:
-    """Every game ever played that has no genre and that the classifier hasn't ruled on."""
+async def pending_games(session: AsyncSession, retry_uncertain: bool = False) -> list[str]:
+    """Every game ever played that has no genre and that the classifier hasn't ruled on.
+
+    With `retry_uncertain`, also the ones it was unsure about.
+    """
     totals = await ActivitySessionRepository(session).top_games(limit=None)
-    decided = await GameClassificationRepository(session).decided_keys()
+    decided = await GameClassificationRepository(session).decided_keys(
+        include_uncertain=not retry_uncertain
+    )
     return [name for name, _ in unclassified_games(totals, {}) if name.lower() not in decided]
 
 
-async def classify_pending(session: AsyncSession, ask: Ask, model: str) -> int:
+async def classify_pending(
+    session: AsyncSession, ask: Ask, model: str, retry_uncertain: bool = False
+) -> int:
     """Classifies all pending games, committing after each batch. Returns how many were decided."""
-    pending = await pending_games(session)
+    pending = await pending_games(session, retry_uncertain)
     # Ends the read transaction, so none stays open while waiting for Claude.
     await session.commit()
     logger.info("%d game(s) to classify", len(pending))
@@ -68,7 +76,7 @@ async def classify_pending(session: AsyncSession, ask: Ask, model: str) -> int:
     return decided
 
 
-async def run_once() -> bool:
+async def run_once(retry_uncertain: bool = False) -> bool:
     """One full run; failures are logged and reported as False, never raised."""
     if not settings.claude_code_oauth_token:
         logger.warning("CLAUDE_CODE_OAUTH_TOKEN is not set - skipping classification")
@@ -79,7 +87,7 @@ async def run_once() -> bool:
 
     try:
         async with async_session() as session:
-            await classify_pending(session, ask, settings.classifier_model)
+            await classify_pending(session, ask, settings.classifier_model, retry_uncertain)
     except ClaudeError as error:
         logger.error("Classification failed, will retry on the next run: %s", error)
         return False
@@ -91,8 +99,9 @@ async def run_once() -> bool:
 
 async def main() -> int:
     await init_db()
-    if "--once" in sys.argv[1:]:
-        return 0 if await run_once() else 1
+    retry_uncertain = "--retry-uncertain" in sys.argv[1:]
+    if retry_uncertain or "--once" in sys.argv[1:]:
+        return 0 if await run_once(retry_uncertain) else 1
     while True:
         await run_once()
         await asyncio.sleep(RUN_INTERVAL_SECONDS)

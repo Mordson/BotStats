@@ -22,7 +22,11 @@ from dataclasses import dataclass, field
 
 UNCLASSIFIED = "Bez kategorii"
 
-GENRES = ("MMO", "FPS", "Survival", "Symulatory", "RPG", "MOBA", "Strategie")
+# Only for games that none of the other genres fit.
+FALLBACK_GENRES = ("Akcja i przygoda", "Horror", "Sportowe")
+GENRES = (
+    "MMO", "FPS", "Survival", "Symulatory", "RPG", "MOBA", "Strategie", *FALLBACK_GENRES
+)
 
 GAME_GENRES: dict[str, str] = {
     # MMO
@@ -33,7 +37,6 @@ GAME_GENRES: dict[str, str] = {
     "retrac": "FPS",  # Fortnite private server
     "s.t.a.l.k.e.r. 2 heart of chornobyl": "FPS",
     "counter-strike 2": "FPS",
-    "ghost recon breakpoint": "FPS",
     "tom clancy's ghost recon breakpoint": "FPS",
     "arena breakout infinite": "FPS",
     "call of duty black ops 7": "FPS",
@@ -75,11 +78,10 @@ GAME_GENRES: dict[str, str] = {
 }
 
 # Activities left out of genre stats entirely: Roblox (a platform, not a genre),
-# non-game apps, and casual games. They still show up in the per-game stats.
+# non-game apps, casual games and unidentified ones. They still show up in the per-game stats.
 IGNORED_GAMES: frozenset[str] = frozenset(
     {
         "roblox",
-        "roblox with medal",
         "curseforge",
         "bongo cat",
         "stumble guys",
@@ -89,6 +91,12 @@ IGNORED_GAMES: frozenset[str] = frozenset(
         "viewfinder",
         "timberman",
         "yet another zombie defense hd",
+        # Not identified yet
+        "echo",
+        "permafrost",
+        "livingforest",
+        "livingbattle",
+        "dino running from a furry gamesforfarm",
     }
 )
 

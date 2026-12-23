@@ -86,7 +86,8 @@ don't cover goes into `_ACTIVITY_NAME_ALIASES`.
 ### Game genres
 
 Discord doesn't report a game's genre, so each game is assigned exactly one of: MMO, FPS, Survival,
-Symulatory, RPG, MOBA or Strategie. The first match wins:
+Symulatory, RPG, MOBA or Strategie - or, when none of these fits, Akcja i przygoda, Horror or Sportowe.
+The list lives in `GENRES`. The first match wins:
 
 1. `core/game_genres.py` - the hand-maintained mapping (keyed by the lowercased, normalized activity
    name). `IGNORED_GAMES` lists activities left out of genre stats entirely (Roblox, non-game apps
@@ -97,8 +98,9 @@ Symulatory, RPG, MOBA or Strategie. The first match wins:
 The `classifier` service runs when it starts and then every 24 h. It collects every game in the
 database, however old, that neither the mapping nor an earlier run covers, and asks Claude about them
 through the Claude Code CLI. Only game names, the genre list and the existing mapping are sent; the CLI
-runs with all tools disabled. Confident answers apply immediately. Uncertain ones stay under "Bez
-kategorii" and aren't asked about again. When a run fails (usage limit, expired token), the remaining
+runs with all tools disabled. Games Claude recognises get the closest genre immediately. Ones it
+doesn't stay under "Bez kategorii" and are asked about again only with `--retry-uncertain`, e.g. after
+adding a genre. When a run fails (usage limit, expired token), the remaining
 games are retried on the next one.
 
 To turn it on, generate a token with `claude setup-token` (needs a paid Claude plan, valid for a year)
@@ -108,6 +110,7 @@ first if the server runs out of memory.
 
 ```bash
 docker compose run --rm classifier python -m classifier.main --once   # classify now
+docker compose run --rm classifier python -m classifier.main --retry-uncertain   # also re-ask uncertain ones
 docker compose logs classifier                                        # every decision is logged
 ```
 

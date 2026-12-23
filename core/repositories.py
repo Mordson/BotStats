@@ -28,11 +28,15 @@ from core.models import (
 
 
 # Games Discord sometimes reports under multiple, unrelated-looking names (e.g. a
-# short title vs. the full subtitled title) that the generic punctuation/whitespace
+# short title vs. the full subtitled title, or with a companion app appended) that the generic punctuation/whitespace
 # normalization below can't unify on its own. Keys are lowercased, already-normalized
 # names; values are the canonical display name to collapse them into.
 _ACTIVITY_NAME_ALIASES: dict[str, str] = {
     "s.t.a.l.k.e.r. 2": "S.T.A.L.K.E.R. 2 Heart of Chornobyl",
+    "ghost recon breakpoint": "Tom Clancy's Ghost Recon Breakpoint",
+    "fortnite with tracker.gg": "Fortnite",
+    "minecraft java edition": "Minecraft",
+    "roblox with medal": "Roblox",
 }
 
 
@@ -531,9 +535,12 @@ class GameClassificationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def decided_keys(self) -> set[str]:
-        """Keys of every game the classifier already ruled on, uncertain ones included."""
-        result = await self.session.execute(select(GameClassification.game_key))
+    async def decided_keys(self, include_uncertain: bool = True) -> set[str]:
+        """Keys of the games the classifier already ruled on."""
+        query = select(GameClassification.game_key)
+        if not include_uncertain:
+            query = query.where(GameClassification.status != "uncertain")
+        result = await self.session.execute(query)
         return set(result.scalars().all())
 
     async def automatic_genres(self) -> dict[str, str | None]:
@@ -546,7 +553,14 @@ class GameClassificationRepository:
         return {key: genre if status == "classified" else None for key, status, genre in result}
 
     async def save(self, game_key: str, status: str, genre: str | None, model: str) -> None:
-        # merge, not add: a manual run overlapping the daily one must not fail on the PK.
+        # merge, not add: retrying an uncertain game replaces its row, and a manual run
+        # overlapping the daily one must not fail on the PK.
         await self.session.merge(
-            GameClassification(game_key=game_key, status=status, genre=genre, model=model)
+            GameClassification(
+                game_key=game_key,
+                status=status,
+                genre=genre,
+                model=model,
+                created_at=datetime.now(timezone.utc),
+            )
         )

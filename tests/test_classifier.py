@@ -71,6 +71,21 @@ async def test_decided_games_are_not_asked_about_again(db_session):
     assert batches == [["New Shooter", "Mystery"]]
 
 
+async def test_retry_asks_only_about_uncertain_games_and_replaces_the_decision(
+    api_client, db_session
+):
+    await _play(db_session, "New Shooter", "Mystery")
+    ask, _ = _asker({"New Shooter": Verdict("FPS", True), "Mystery": Verdict("RPG", False)})
+    await classify_pending(db_session, ask, "sonnet")
+
+    ask, batches = _asker({"Mystery": Verdict("Horror", True)})
+    await classify_pending(db_session, ask, "sonnet", retry_uncertain=True)
+
+    assert batches == [["Mystery"]]
+    genres = api_client.get("/stats/top-genres").json()
+    assert [g["genre"] for g in genres] == ["FPS", "Horror"]
+
+
 async def test_unanswered_games_stay_pending(db_session):
     await _play(db_session, "New Shooter", "Skipped")
     ask, _ = _asker({"New Shooter": Verdict("FPS", True)})
@@ -107,7 +122,7 @@ async def test_manual_mapping_beats_a_stored_decision(api_client, db_session):
 def test_parse_answer_drops_invalid_entries():
     output = _output(
         {"id": 0, "category": "FPS", "confident": True},
-        {"id": 1, "category": "Horror", "confident": True},
+        {"id": 1, "category": "Not a genre", "confident": True},
         {"id": 7, "category": "FPS", "confident": True},
         {"id": -1, "category": "FPS", "confident": True},
         {"id": True, "category": "FPS", "confident": True},

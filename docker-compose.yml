@@ -38,6 +38,18 @@ services:
     ports:
       - "8000:8000"
 
+  classifier:
+    build:
+      context: .
+      dockerfile: Dockerfile.classifier
+    restart: unless-stopped
+    env_file: .env
+    # On a small server, let the kernel kill this one first when memory runs out.
+    oom_score_adj: 1000
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   dashboard:
     build:
       context: ./dashboard

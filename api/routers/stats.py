@@ -13,6 +13,7 @@ from config import settings
 from core import game_genres
 from core.repositories import (
     ActivitySessionRepository,
+    GameClassificationRepository,
     UserRepository,
     VoiceSessionRepository,
     VoiceStateSessionRepository,
@@ -84,7 +85,7 @@ async def top_genres(
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GenreTimeOut]:
     """
-    Genre leaderboard by total play time (see core/game_genres.py for the mapping).
+    Genre leaderboard by total play time (core/game_genres.py, then the classifier's decisions).
 
     Games missing from the mapping are grouped under "Bez kategorii"; ignored ones
     (e.g. Roblox, non-game apps) are left out. Same visibility filter as
@@ -94,6 +95,7 @@ async def top_genres(
     rows = await repo.top_games(
         limit=None, since=since, until=until, role_ids=settings.visible_role_ids_list
     )
+    automatic = await GameClassificationRepository(session).automatic_genres()
     return [
         GenreTimeOut(
             genre=genre.genre,
@@ -103,7 +105,7 @@ async def top_genres(
                 for name, seconds in genre.top_games
             ],
         )
-        for genre in game_genres.aggregate_by_genre(rows)
+        for genre in game_genres.aggregate_by_genre(rows, automatic)
     ]
 
 
@@ -114,15 +116,16 @@ async def unclassified_games(
     session: AsyncSession = Depends(get_db_session),
 ) -> list[GameTimeOut]:
     """
-    Games not yet assigned a genre (nor ignored) in core/game_genres.py, by play time -
-    the to-do list for keeping the mapping up to date. Not role-filtered, so every
-    tracked game shows up.
+    Games neither mapped (nor ignored) in core/game_genres.py nor confidently classified,
+    by play time - new ones awaiting the classifier and those it was unsure about. Not
+    role-filtered, so every tracked game shows up.
     """
     repo = ActivitySessionRepository(session)
     rows = await repo.top_games(limit=None, since=since, until=until)
+    automatic = await GameClassificationRepository(session).automatic_genres()
     return [
         GameTimeOut(activity_name=name, total_seconds=seconds)
-        for name, seconds in game_genres.unclassified_games(rows)
+        for name, seconds in game_genres.unclassified_games(rows, automatic)
     ]
 
 

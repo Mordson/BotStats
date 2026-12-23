@@ -6,6 +6,7 @@ Tables:
 - voice_sessions     - sessions of presence in voice channels (for counting "time on server")
 - activity_sessions  - activity sessions (e.g. "Playing Valorant", "Listening to Spotify")
 - voice_state_sessions - sessions of self-chosen mic/headphone state while in a voice channel
+- game_classifications - genres assigned automatically by the classifier service
 """
 
 from __future__ import annotations
@@ -132,3 +133,29 @@ class VoiceStateSession(Base):
             f"<VoiceStateSession user_id={self.user_id} kind={self.kind!r} "
             f"start={self.start_time} end={self.end_time}>"
         )
+
+
+class GameClassification(Base):
+    """
+    The classifier's decision about one game that core/game_genres.py doesn't cover.
+
+    status is one of:
+    - 'classified' - counted under `genre`,
+    - 'ignored'    - left out of genre stats (launchers, non-game apps, ...),
+    - 'uncertain'  - stays under "Bez kategorii" and isn't asked about again;
+                     `genre` holds the classifier's best guess, if any.
+    """
+
+    __tablename__ = "game_classifications"
+
+    # Lowercased, normalized activity name - the same key as in core/game_genres.py
+    game_key: Mapped[str] = mapped_column(String(150), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20))
+    genre: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    model: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    def __repr__(self) -> str:
+        return f"<GameClassification {self.game_key!r} status={self.status} genre={self.genre}>"

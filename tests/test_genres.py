@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from core.game_genres import GAME_GENRES, GENRES, IGNORED_GAMES
+from core.game_genres import GAME_GENRES, GENRES, IGNORED_GAMES, game_key
 from core.repositories import _normalize_activity_name
 from tests.factories import activity_session, create_user
 
@@ -67,13 +67,33 @@ async def test_unclassified_games_lists_only_unmapped_games_by_time(api_client, 
 def test_mapping_keys_are_normalized_lowercase_names():
     # A key that isn't what _normalize_activity_name produces (lowercased) would never match.
     for key in [*GAME_GENRES, *IGNORED_GAMES]:
-        assert key == _normalize_activity_name(key).lower(), key
+        assert key == game_key(_normalize_activity_name(key)), key
 
 
 def test_mapping_uses_only_the_agreed_genres():
     # Catches typos - a misspelled genre would silently become a separate Donut slice.
-    assert set(GAME_GENRES.values()) == set(GENRES)
+    assert set(GAME_GENRES.values()) <= set(GENRES)
 
 
 def test_no_game_is_both_mapped_and_ignored():
     assert not set(GAME_GENRES) & IGNORED_GAMES
+
+
+async def test_names_of_the_same_game_are_counted_together(api_client, db_session):
+    await _play(
+        db_session,
+        ("Fortnite", 100),
+        ("Fortnite with Tracker.gg", 20),
+        ("Minecraft: Java Edition", 30),
+        ("Roblox with Medal", 10),
+        ("Ghost Recon Breakpoint", 5),
+    )
+
+    games = api_client.get("/stats/top-games").json()
+
+    assert {g["activity_name"]: g["total_seconds"] for g in games} == {
+        "Fortnite": 120,
+        "Minecraft": 30,
+        "Roblox": 10,
+        "Tom Clancy's Ghost Recon Breakpoint": 5,
+    }

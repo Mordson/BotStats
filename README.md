@@ -8,7 +8,8 @@ along with a REST API exposing that data to a dashboard.
 
 ## Architecture
 
-The project is split into three independent layers that share a single database:
+The backend is split into three independent services - `bot`, `classifier` and `api` - built on a
+shared `core` layer and a single database. The dashboard talks only to the API:
 
 ```
 discord-activity-bot/
@@ -86,20 +87,26 @@ don't cover goes into `_ACTIVITY_NAME_ALIASES`.
 ### Game genres
 
 Discord doesn't report a game's genre, so each game is assigned exactly one of: MMO, FPS, Survival,
-Symulatory, RPG, MOBA or Strategie. The first match wins:
+Symulatory, RPG, MOBA or Strategie - or, when none of these fits, Akcja i przygoda, Horror or Sportowe.
+The list lives in `GENRES`. The first match wins:
 
 1. `core/game_genres.py` - the hand-maintained mapping (keyed by the lowercased, normalized activity
    name). `IGNORED_GAMES` lists activities left out of genre stats entirely (Roblox, non-game apps
-   like CurseForge, casual games); they still appear in the per-game stats.
+   like CurseForge, casual games) and games nobody has identified yet; they still appear in the
+   per-game stats.
 2. `game_classifications` - decisions stored by the `classifier` service.
 3. Otherwise the game is counted under "Bez kategorii".
 
 The `classifier` service runs when it starts and then every 24 h. It collects every game in the
 database, however old, that neither the mapping nor an earlier run covers, and asks Claude about them
 through the Claude Code CLI. Only game names, the genre list and the existing mapping are sent; the CLI
-runs with all tools disabled. Confident answers apply immediately. Uncertain ones stay under "Bez
-kategorii" and aren't asked about again. When a run fails (usage limit, expired token), the remaining
-games are retried on the next one.
+runs with all tools disabled. Games Claude recognises get the closest genre immediately. Ones it
+doesn't stay under "Bez kategorii" and are asked about again only with `--retry-uncertain`, e.g. after
+adding a genre. When a run fails (usage limit, expired token), the remaining games are retried every
+hour, up to 3 times, and then on the next daily run. If Claude gives no usable answer for a batch
+(e.g. it refuses because of one name), the batch is halved until the game causing it is found. If
+Claude still answers a control question about a well-known game, that game is stored as uncertain and
+the others are classified as usual; otherwise the run counts as failed.
 
 To turn it on, generate a token with `claude setup-token` (needs a paid Claude plan, valid for a year)
 and set `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Without a token the service stays idle. Claude Code
@@ -108,6 +115,7 @@ first if the server runs out of memory.
 
 ```bash
 docker compose run --rm classifier python -m classifier.main --once   # classify now
+docker compose run --rm classifier python -m classifier.main --retry-uncertain   # also re-ask uncertain ones
 docker compose logs classifier                                        # every decision is logged
 ```
 
@@ -119,9 +127,9 @@ update the `genre` values already stored in `game_classifications` too.
 
 | Pattern | Where | Why |
 |---|---|---|
-| **Layered architecture** | `core` / `bot` / `api` | Separates tracking, business logic, data access, and API. Bot and API can be deployed and scaled independently. |
+| **Layered architecture** | `core` / `bot` / `classifier` / `api` | Separates tracking, genre classification, data access, and API. Bot, classifier and API can be deployed and scaled independently. |
 | **Repository pattern** | `core/repositories.py` | All SQL query logic in one place. Services and API have no knowledge of how data is stored. |
-| **Service layer** | `core/services.py` | `TrackingService` contains the logic for "what happens when a user joins a channel / starts playing" -independent of discord.py and FastAPI. |
+| **Service layer** | `core/services.py` | `TrackingService` contains the logic for "what happens when a user joins a channel / starts playing" -independent of discord.py and FastAPI. The classifier's own logic lives in `classifier/main.py`, the only place that uses it. |
 | **Cog / Extension pattern** | `bot/cogs/*` | Each tracking type (voice, presence, member/role) as a separate, interchangeable bot module. |
 | **DTO / Schema validation** | `api/schemas.py` | API returns its own contract (Pydantic), decoupled from ORM models. |
 | **Dependency Injection** | `api/deps.py` + `Depends()` | DB session injected into FastAPI endpoints. |

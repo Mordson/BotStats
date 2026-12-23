@@ -12,6 +12,7 @@ Tables:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from enum import StrEnum
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, JSON, String
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -135,22 +136,24 @@ class VoiceStateSession(Base):
         )
 
 
-class GameClassification(Base):
-    """
-    The classifier's decision about one game that core/game_genres.py doesn't cover.
+class ClassificationStatus(StrEnum):
+    """What the classifier decided about a game; stored in `GameClassification.status`."""
 
-    status is one of:
-    - 'classified' - counted under `genre`,
-    - 'ignored'    - left out of genre stats (launchers, non-game apps, ...),
-    - 'uncertain'  - stays under "Bez kategorii" and isn't asked about again;
-                     `genre` holds the classifier's best guess, if any.
-    """
+    CLASSIFIED = "classified"  # counted under `genre`
+    IGNORED = "ignored"  # left out of genre stats (launchers, non-game apps, ...)
+    # Stays under "Bez kategorii", asked about again only on request. `genre` holds the
+    # classifier's best guess, if any.
+    UNCERTAIN = "uncertain"
+
+
+class GameClassification(Base):
+    """The classifier's decision about one game that core/game_genres.py doesn't cover."""
 
     __tablename__ = "game_classifications"
 
-    # Lowercased, normalized activity name - the same key as in core/game_genres.py
+    # See core.game_genres.game_key
     game_key: Mapped[str] = mapped_column(String(150), primary_key=True)
-    status: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20))  # a ClassificationStatus
     genre: Mapped[str | None] = mapped_column(String(50), nullable=True)
     model: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(

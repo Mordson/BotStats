@@ -18,7 +18,8 @@ class Base(DeclarativeBase):
     """Base class for all ORM models."""
 
 
-engine = create_async_engine(settings.database_url, echo=False, future=True)
+# pool_pre_ping replaces connections that died while idle, e.g. after a database restart.
+engine = create_async_engine(settings.database_url, echo=False, future=True, pool_pre_ping=True)
 
 async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 

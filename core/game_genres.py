@@ -7,9 +7,8 @@ and passed in as `automatic`). Entries in this file always win.
 Each game belongs to exactly one genre, so genre totals always add up to the
 total playtime of every classified game.
 
-Keys are lowercased, already-normalized activity names (see
-`core.repositories._normalize_activity_name`) - i.e. exactly what
-`ActivitySessionRepository.top_games` returns, lowercased.
+Keys are what `game_key` returns for already-normalized activity names, i.e. the ones
+`ActivitySessionRepository.top_games` returns.
 
 Correcting the classifier or covering a game it was unsure about (see
 `GET /stats/unclassified-games`): add the name to `GAME_GENRES` or `IGNORED_GAMES`.
@@ -22,7 +21,11 @@ from dataclasses import dataclass, field
 
 UNCLASSIFIED = "Bez kategorii"
 
-GENRES = ("MMO", "FPS", "Survival", "Symulatory", "RPG", "MOBA", "Strategie")
+# Only for games that none of the other genres fit.
+FALLBACK_GENRES = ("Akcja i przygoda", "Horror", "Sportowe")
+GENRES = (
+    "MMO", "FPS", "Survival", "Symulatory", "RPG", "MOBA", "Strategie", *FALLBACK_GENRES
+)
 
 GAME_GENRES: dict[str, str] = {
     # MMO
@@ -33,7 +36,6 @@ GAME_GENRES: dict[str, str] = {
     "retrac": "FPS",  # Fortnite private server
     "s.t.a.l.k.e.r. 2 heart of chornobyl": "FPS",
     "counter-strike 2": "FPS",
-    "ghost recon breakpoint": "FPS",
     "tom clancy's ghost recon breakpoint": "FPS",
     "arena breakout infinite": "FPS",
     "call of duty black ops 7": "FPS",
@@ -75,11 +77,10 @@ GAME_GENRES: dict[str, str] = {
 }
 
 # Activities left out of genre stats entirely: Roblox (a platform, not a genre),
-# non-game apps, and casual games. They still show up in the per-game stats.
+# non-game apps, casual games and unidentified ones. They still show up in the per-game stats.
 IGNORED_GAMES: frozenset[str] = frozenset(
     {
         "roblox",
-        "roblox with medal",
         "curseforge",
         "bongo cat",
         "stumble guys",
@@ -89,6 +90,12 @@ IGNORED_GAMES: frozenset[str] = frozenset(
         "viewfinder",
         "timberman",
         "yet another zombie defense hd",
+        # Not identified yet
+        "echo",
+        "permafrost",
+        "livingforest",
+        "livingbattle",
+        "dino running from a furry gamesforfarm",
     }
 )
 
@@ -103,12 +110,17 @@ class GenreTotal:
 TOP_GAMES_PER_GENRE = 3
 
 
+def game_key(name: str) -> str:
+    """The key a normalized activity name is mapped, stored and compared under."""
+    return name.lower()
+
+
 def genre_of(name: str, automatic: Mapping[str, str | None]) -> str | None:
     """The game's genre, `UNCLASSIFIED` if it isn't mapped, or None if it's ignored.
 
     `automatic` holds the classifier's decisions (key -> genre, None = ignored).
     """
-    key = name.lower()
+    key = game_key(name)
     if key in IGNORED_GAMES:
         return None
     if key in GAME_GENRES:

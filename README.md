@@ -100,8 +100,10 @@ database, however old, that neither the mapping nor an earlier run covers, and a
 through the Claude Code CLI. Only game names, the genre list and the existing mapping are sent; the CLI
 runs with all tools disabled. Games Claude recognises get the closest genre immediately. Ones it
 doesn't stay under "Bez kategorii" and are asked about again only with `--retry-uncertain`, e.g. after
-adding a genre. When a run fails (usage limit, expired token), the remaining
-games are retried on the next one.
+adding a genre. When a run fails (usage limit, expired token), the remaining games are retried every
+hour, up to 3 times, and then on the next daily run. If Claude gives no usable answer for a batch
+(e.g. it refuses because of one name), the batch is halved until the game causing it is found; that
+game is stored as uncertain and the others are classified as usual.
 
 To turn it on, generate a token with `claude setup-token` (needs a paid Claude plan, valid for a year)
 and set `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Without a token the service stays idle. Claude Code

@@ -4,7 +4,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from classifier import claude
-from classifier.claude import IGNORE, ClaudeError, Verdict, ask_claude, parse_answer
+from classifier import main as classifier_main
+from classifier.claude import (
+    IGNORE,
+    ClaudeError,
+    UnusableAnswerError,
+    Verdict,
+    ask_claude,
+    parse_answer,
+)
 from classifier.main import classify_pending, pending_games
 from core.repositories import GameClassificationRepository
 from tests.factories import activity_session, create_user
@@ -111,6 +119,94 @@ async def test_batches_before_a_failure_are_kept(db_session, monkeypatch):
     assert await pending_games(db_session) == ["Second"]
 
 
+def _refusing(*bad: str):
+    """A stand-in for Claude that refuses every batch containing one of the `bad` names."""
+    batches: list[list[str]] = []
+
+    async def ask(names: list[str]) -> dict[str, Verdict]:
+        batches.append(names)
+        if set(bad) & set(names):
+            raise UnusableAnswerError("refused")
+        return {name: Verdict("RPG", True) for name in names}
+
+    return ask, batches
+
+
+@pytest.mark.parametrize("bad", ["Game 0", "Game 2", "Game 4"])
+async def test_a_refused_game_is_isolated_and_the_rest_classified(db_session, bad):
+    names = [f"Game {index}" for index in range(5)]
+    await _play(db_session, *names)
+    ask, _ = _refusing(bad)
+
+    await classify_pending(db_session, ask, "sonnet")
+
+    genres = await GameClassificationRepository(db_session).automatic_genres()
+    assert genres == {name.lower(): "RPG" for name in names if name != bad}
+    assert await pending_games(db_session) == []
+    assert await pending_games(db_session, retry_uncertain=True) == [bad]
+
+
+@pytest.mark.parametrize("count", [1, 2, 100])
+async def test_nothing_is_stored_when_claude_answers_no_request(db_session, count):
+    names = [f"Game {index}" for index in range(count)]
+    await _play(db_session, *names)
+    ask, batches = _refusing(*names)
+
+    with pytest.raises(ClaudeError):
+        await classify_pending(db_session, ask, "sonnet")
+    await db_session.rollback()
+
+    assert await pending_games(db_session) == names
+    assert len(batches) <= 12
+
+
+async def test_a_general_failure_does_not_split_the_batch(db_session):
+    await _play(db_session, "First", "Second")
+    batches = []
+
+    async def ask(names: list[str]) -> dict[str, Verdict]:
+        batches.append(names)
+        raise ClaudeError("limit reached")
+
+    with pytest.raises(ClaudeError):
+        await classify_pending(db_session, ask, "sonnet")
+
+    assert batches == [["First", "Second"]]
+
+
+@pytest.mark.parametrize(
+    ("token", "results", "hours"),
+    [
+        ("tok", [True, True], [24, 24]),
+        ("tok", [False, True, False], [1, 24, 1]),
+        ("tok", [False] * 5, [1, 1, 1, 24, 1]),
+        ("", [False, False], [24, 24]),
+    ],
+)
+async def test_failed_runs_are_retried_hourly_a_few_times(monkeypatch, token, results, hours):
+    class Stop(Exception):
+        pass
+
+    remaining, delays = list(results), []
+
+    async def run_once() -> bool:
+        return remaining.pop(0)
+
+    async def sleep(seconds: float) -> None:
+        delays.append(seconds / 3600)
+        if not remaining:
+            raise Stop
+
+    monkeypatch.setattr(classifier_main, "run_once", run_once)
+    monkeypatch.setattr(classifier_main.asyncio, "sleep", sleep)
+    monkeypatch.setattr(classifier_main.settings, "claude_code_oauth_token", token)
+
+    with pytest.raises(Stop):
+        await classifier_main.run_forever()
+
+    assert delays == hours
+
+
 async def test_manual_mapping_beats_a_stored_decision(api_client, db_session):
     await _play(db_session, "Fortnite")
     await GameClassificationRepository(db_session).save("fortnite", "classified", "RPG", "sonnet")
@@ -140,7 +236,7 @@ def test_parse_answer_drops_invalid_entries():
     "output", ["", "[]", '{"is_error": false}', _output(is_error=True), '{"structured_output": []}']
 )
 def test_parse_answer_rejects_unusable_output(output):
-    with pytest.raises(ClaudeError):
+    with pytest.raises(UnusableAnswerError):
         parse_answer(output, ["a"])
 
 
@@ -179,17 +275,28 @@ async def test_cli_failure_is_a_claude_error(monkeypatch):
         await ask_claude(["a"], "sonnet", "tok")
 
 
-async def test_cli_error_message_is_reported(monkeypatch):
+@pytest.mark.parametrize(
+    ("stdout", "names_may_be_the_cause"),
+    [
+        ({"is_error": True, "api_error_status": 429, "result": "Some failure"}, False),
+        ({"is_error": True, "api_error_status": None, "result": "Some failure"}, True),
+        ({"usage": "x" * 500, "result": "Some failure"}, False),
+    ],
+)
+async def test_cli_error_is_reported_and_blamed_on_the_names_only_without_an_http_status(
+    monkeypatch, stdout, names_may_be_the_cause
+):
     class FakeProcess:
         returncode = 1
 
         async def communicate(self, data):
-            return json.dumps({"usage": "x" * 500, "result": "Usage limit reached"}).encode(), b""
+            return json.dumps(stdout).encode(), b""
 
     async def fake_exec(*args, **kwargs):
         return FakeProcess()
 
     monkeypatch.setattr(claude.asyncio, "create_subprocess_exec", fake_exec)
 
-    with pytest.raises(ClaudeError, match="Usage limit reached"):
+    with pytest.raises(ClaudeError, match="Some failure") as error:
         await ask_claude(["a"], "sonnet", "tok")
+    assert isinstance(error.value, UnusableAnswerError) is names_may_be_the_cause
